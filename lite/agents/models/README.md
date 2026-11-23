@@ -142,6 +142,20 @@ their registry key is present.
   enum (19 values, `call_user` replacing `answer`) that OSWorld's
   `mm_agents/qwen` harness declares. Mobile keeps the Qwen3.5 surface.
 
+- `minimax_m3`
+  ID: `MiniMaxAI/MiniMax-M3.1-Flash` (backend `openai` only).
+  Surfaces: desktop/browser `use`.
+  Files: `agent.py`, `adapter.py`, `action_space.py`.
+  Served by vLLM with its own `minimax_m3` tool-call and reasoning parsers, so
+  the turn is an OpenAI chat request (structured `tool_calls`, `role: tool`
+  results, `tools` next to the messages) sent to `/v1/chat/completions` by the
+  `openai` backend of `lite/infer/serving.py`; no local processor. Qwen3.8's
+  `computer_use` enum, finish actions, response format and history protocol,
+  in pixel coordinates of the shown screenshot (stretched to `resolution`,
+  default 1288x728, a size vLLM's MiniMax processor keeps as sent). Run it with
+  `scripts/rollout.py --model-id MiniMaxAI/MiniMax-M3.1-Flash --server-url
+  http://<vllm>:8000 --config-path scripts/configs/minimax_m3/default/lite.cuagym.yaml`.
+
 - `qwen2_5_vl`
   IDs: `Qwen/Qwen2.5-VL-{3B,7B}-Instruct`.
   Surfaces: desktop/browser/mobile `use`, `grounding.action`, `grounding.point`,
