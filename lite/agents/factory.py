@@ -87,6 +87,11 @@ LOCAL_AGENTS: dict[str, dict] = {
     # default in this checkpoint (``reasoning_effort`` defaults to ``xhigh``),
     # so pin it off for the eval matrix as with Qwen3.5.
     "Qwen/Qwen3.8-27B": {"agent_id": "qwen3_8", **_NO_THINK, **_tp(2)},
+    # MiniMax-M3.1-Flash — served by vLLM only (its own ``minimax_m3`` tool-call
+    # and reasoning parsers), reached through ``/v1/chat/completions`` by the
+    # ``openai`` backend. Qwen3.8's desktop action surface in pixel coordinates;
+    # see ``lite/agents/models/minimax_m3/``.
+    "MiniMaxAI/MiniMax-M3.1-Flash": {"agent_id": "minimax_m3", "backends": ["openai"]},
     # Other open-weight families.
     "ByteDance-Seed/UI-TARS-7B-DPO": {"agent_id": "ui_tars"},
     "ByteDance-Seed/UI-TARS-1.5-7B": {"agent_id": "ui_tars_15_v1"},

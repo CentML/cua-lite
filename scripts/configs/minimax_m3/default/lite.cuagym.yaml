@@ -1,0 +1,19 @@
+# MiniMax-M3.1-Flash rollout eval on lite.cuagym (vLLM server, --backend openai).
+#
+# Same env settings as scripts/configs/qwen3_8/default/lite.cuagym.yaml (30 steps,
+# loop detection 5, terminate tool). Sampling is the model card's
+# (generation_config.json: temperature 1.0, top_p 0.95); the token budget leaves
+# room for the model's adaptive thinking before the tool call.
+
+agent_id: "minimax_m3"
+agent_kwargs:
+  sampling_kwargs:
+    temperature: 1.0
+    top_p: 0.95
+    max_new_tokens: 8192
+
+env_id: "lite.cuagym"
+env_kwargs:
+  max_steps: 30
+  loop_detect: 5
+  extra_tools: ["terminate"]

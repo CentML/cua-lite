@@ -125,6 +125,153 @@ def make_server_generate_fn(server_url: str, sampling_kwargs: dict):
     return generate
 
 
+#: Sampling keys the ``openai`` backend forwards, by their sglang name -> request field.
+#: ``top_k`` / ``min_p`` / ``repetition_penalty`` are vLLM extensions of the OpenAI API.
+_OPENAI_SAMPLING_FIELDS = {
+    "temperature": "temperature",
+    "top_p": "top_p",
+    "top_k": "top_k",
+    "min_p": "min_p",
+    "max_new_tokens": "max_tokens",
+    "presence_penalty": "presence_penalty",
+    "frequency_penalty": "frequency_penalty",
+    "repetition_penalty": "repetition_penalty",
+    "sampling_seed": "seed",
+    "stop": "stop",
+}
+
+
+def openai_chat_messages(messages: list[dict], images: list) -> list[dict]:
+    """Agent messages (``{"type": "image", "index": i}`` parts, dict tool-call
+    arguments) -> OpenAI chat messages. Image parts take ``images`` in message
+    order (the order ``AdapterBasedAgent`` binds them in) as PNG data URLs."""
+    from lite.utils.image import encode_image_b64
+
+    it = iter(images or [])
+    out: list[dict] = []
+    for msg in messages:
+        m: dict = {"role": msg["role"]}
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                kind = p.get("type")
+                if kind == "image":
+                    try:
+                        img = next(it)
+                    except StopIteration:
+                        raise ValueError("more image parts than images") from None
+                    url = img if isinstance(img, str) else encode_image_b64(img)
+                    parts.append({"type": "image_url", "image_url": {"url": url}})
+                elif kind == "text" or "text" in p:
+                    parts.append({"type": "text", "text": p.get("text", "")})
+            m["content"] = parts
+        elif content is not None:
+            m["content"] = content
+        else:
+            m["content"] = ""
+        if msg.get("tool_calls"):
+            m["tool_calls"] = [
+                {"id": tc.get("id"), "type": "function",
+                 "function": {"name": tc["function"]["name"],
+                              "arguments": tc["function"]["arguments"]
+                              if isinstance(tc["function"]["arguments"], str)
+                              else json.dumps(tc["function"]["arguments"], ensure_ascii=False)}}
+                for tc in msg["tool_calls"]
+            ]
+        if msg.get("tool_call_id"):
+            m["tool_call_id"] = msg["tool_call_id"]
+        out.append(m)
+    if next(it, None) is not None:
+        raise ValueError("more images than image parts")
+    return out
+
+
+def make_openai_chat_generate_fn(
+    server_url: str,
+    model_name: str,
+    sampling_kwargs: dict,
+    *,
+    api_key: str | None = None,
+    timeout_s: float | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+):
+    """Return a generate function for an OpenAI-compatible chat server (vLLM).
+
+    The agent's ``prompt`` is the request body as JSON (``{"messages", "tools"}``,
+    see :mod:`lite.agents.models.minimax_m3.agent`); ``images`` fill its image
+    parts in order. The server applies the chat template and parses the reply;
+    the returned ``response`` is JSON ``{"content", "reasoning_content",
+    "tool_calls": [{"name", "arguments"}]}`` and ``finish_reason`` is the
+    server's (``stop`` / ``tool_calls`` / ``length``). A prompt the server
+    rejects for its length ends the turn as ``length`` with an empty reply, like
+    a truncated generation; other errors raise after three tries.
+    """
+    base = server_url.rstrip("/")
+    url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout_s),
+        limits=httpx.Limits(max_connections=256, max_keepalive_connections=256),
+        headers=headers,
+        transport=transport,
+    )
+    fixed = {_OPENAI_SAMPLING_FIELDS[k]: v for k, v in sampling_kwargs.items()
+             if k in _OPENAI_SAMPLING_FIELDS and v is not None}
+    if fixed.get("top_k") in (-1, 0):
+        fixed.pop("top_k")
+    ignored = sorted(set(sampling_kwargs) - set(_OPENAI_SAMPLING_FIELDS))
+    if ignored:
+        log.warning("openai backend ignores sampling keys %s", ignored)
+
+    async def generate(*, prompt: str, images, sampling_seed: int | None = None, **_) -> dict:
+        body = json.loads(prompt)
+        messages = await asyncio.to_thread(openai_chat_messages, body["messages"], images)
+        payload: dict = {"model": model_name, "messages": messages, **fixed}
+        if sampling_seed is not None and "seed" not in fixed:
+            payload["seed"] = sampling_seed
+        if body.get("tools"):
+            payload["tools"] = body["tools"]
+            payload["tool_choice"] = "auto"
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 400 and "context length" in resp.text.lower():
+                    log.warning("prompt over the server's context length: %s", resp.text[:300])
+                    return {"response": json.dumps({"content": ""}), "finish_reason": "length"}
+                resp.raise_for_status()
+                out = resp.json()
+                choice = out["choices"][0]
+                msg = choice.get("message") or {}
+                reply = {
+                    "content": msg.get("content"),
+                    "reasoning_content": msg.get("reasoning_content") or msg.get("reasoning"),
+                    "tool_calls": [
+                        {"name": (tc.get("function") or {}).get("name"),
+                         "arguments": (tc.get("function") or {}).get("arguments")}
+                        for tc in msg.get("tool_calls") or []
+                    ],
+                }
+                return {
+                    "response": json.dumps(reply, ensure_ascii=False),
+                    "finish_reason": choice["finish_reason"],
+                    "usage": out.get("usage"),
+                }
+            except (httpx.ReadError, httpx.ConnectError, httpx.RemoteProtocolError) as e:
+                last_exc = e
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code < 500:
+                    raise
+                last_exc = e
+            log.warning("chat request failed (attempt %d/3): %s", attempt + 1, last_exc)
+            await asyncio.sleep(2 ** attempt)
+        raise last_exc
+
+    generate.close = client.aclose
+    return generate
+
+
 async def start_server(
     model_id: str,
     model_path: str | None = None,
@@ -313,6 +460,7 @@ async def local_model(
     engine_kwargs: dict | None = None,
     server_url: str | None = None,
     sampling_kwargs: dict,
+    served_model_name: str | None = None,
 ):
     """Yield ``(processor, generate_fn)`` for a local model; tear down on exit.
 
@@ -322,14 +470,32 @@ async def local_model(
         SIGTERM it on exit. This is the one place the start/connect/teardown
         dance lives (the rollout/sample scripts each used to inline it).
       * ``"hf"``: in-process ``transformers`` generation (no server).
+      * ``"openai"``: an OpenAI-compatible server (vLLM) at *server_url*
+        (falling back to ``$OPENAI_SERVER_URL``), reached through
+        ``/v1/chat/completions`` as *served_model_name* (default *model_id*).
+        No local processor (``None``): the server renders the chat template and
+        parses the reply. Bearer token from ``$LITE_OPENAI_API_KEY``.
     """
     model_path = model_path or model_id
+    if backend == "openai":
+        url = server_url or os.environ.get("OPENAI_SERVER_URL")
+        if not url:
+            raise ValueError("the openai backend needs --sglang-server-url (or $OPENAI_SERVER_URL)")
+        gen = make_openai_chat_generate_fn(
+            url, served_model_name or model_id, sampling_kwargs,
+            api_key=os.environ.get("LITE_OPENAI_API_KEY") or None,
+        )
+        try:
+            yield None, gen
+        finally:
+            await gen.close()
+        return
     processor = load_processor(model_path)
     if backend == "hf":
         yield processor, make_hf_generate_fn(model_path, processor, sampling_kwargs)
         return
     if backend != "sglang":
-        raise ValueError(f"unknown local backend {backend!r} (expected 'sglang' or 'hf')")
+        raise ValueError(f"unknown local backend {backend!r} (expected 'sglang', 'hf' or 'openai')")
 
     proc = None
     gen = None

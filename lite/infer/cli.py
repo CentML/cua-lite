@@ -55,12 +55,19 @@ def make_infer_parser() -> argparse.ArgumentParser:
     # --- local-model-only flags (ignored for API models) ---
     parser.add_argument("--model-path", default=None,
                         help="[local] Override model path (e.g. a local checkpoint).")
-    parser.add_argument("--backend", choices=("sglang", "hf"), default="sglang",
-                        help="[local] sglang (server, default) or hf (in-process).")
-    parser.add_argument("--sglang-server-url", default=os.environ.get("SGLANG_SERVER_URL"),
+    parser.add_argument("--backend", choices=("sglang", "hf", "openai"), default=None,
+                        help="[local] sglang (server), hf (in-process) or openai (an OpenAI-"
+                             "compatible chat server such as vLLM). Default: sglang, or the "
+                             "model's only backend.")
+    parser.add_argument("--sglang-server-url", "--server-url", dest="sglang_server_url",
+                        default=os.environ.get("SGLANG_SERVER_URL"),
                         help="[local] Connect to an existing sglang server instead of "
-                             "auto-starting one (default: $SGLANG_SERVER_URL). Distinct from "
+                             "auto-starting one (default: $SGLANG_SERVER_URL); with "
+                             "--backend openai, the chat server's base URL. Distinct from "
                              "$CUA_LITE_ENV_SERVER_URL (the env-server, lite/gym/remote/).")
+    parser.add_argument("--served-model-name", default=None,
+                        help="[local, openai backend] Model name the server serves "
+                             "(default: --model-id).")
     parser.add_argument("--sampling-kwargs", type=json.loads, default=None,
                         help='[local] JSON sampling params, e.g. \'{"max_new_tokens": 2048}\'.')
     parser.add_argument("--engine-kwargs", type=json.loads, default=None,
@@ -140,6 +147,8 @@ async def run_infer(args: argparse.Namespace) -> None:
 
     if args.model_id in LOCAL_AGENTS:
         supported = LOCAL_AGENTS[args.model_id].get("backends")
+        if args.backend is None:
+            args.backend = supported[0] if supported and len(supported) == 1 else "sglang"
         if supported is not None and args.backend not in supported:
             raise ValueError(
                 f"Model '{args.model_id}' only supports backends {supported}, "
@@ -155,7 +164,7 @@ async def run_infer(args: argparse.Namespace) -> None:
         async with local_model(
             args.model_id, model_path=args.model_path, backend=args.backend,
             engine_kwargs=args.engine_kwargs, server_url=args.sglang_server_url,
-            sampling_kwargs=sampling_kwargs,
+            sampling_kwargs=sampling_kwargs, served_model_name=args.served_model_name,
         ) as (processor, generate_fn):
             cli_agent_kwargs["processor"] = processor
             cli_agent_kwargs["generate_fn"] = generate_fn
