@@ -89,6 +89,14 @@ def test_model_pixels_map_to_lite_grid(px, lite):
                                                                                    "coordinate": lite}]}}
 
 
+@pytest.mark.parametrize("keys,lite", [(["ctrl+c"], ["ctrl", "c"]), (["ctrl+shift+Down"], ["ctrl", "shift", "down"]),
+                                       (["ctrl", "s"], ["ctrl", "s"]), (["+"], ["+"]), (["ctrl++"], ["ctrl", "+"])])
+def test_plus_joined_chords_in_a_key_list_are_split(keys, lite):
+    space = MiniMaxM3DesktopActionSpace(frame=(1288, 728))
+    calls = space.convert_tool_calls_from_agent([{"name": "computer_use", "arguments": {"action": "key", "keys": keys}}])
+    assert calls[0]["function"]["arguments"]["actions"][0]["keys"] == lite
+
+
 def test_history_calls_render_in_model_pixels():
     space = MiniMaxM3DesktopActionSpace(frame=(1288, 728))
     out = space.convert_tool_calls_to_agent([_click(500, 250)])
