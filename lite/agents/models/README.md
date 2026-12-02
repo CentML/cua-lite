@@ -154,7 +154,9 @@ their registry key is present.
   in pixel coordinates of the shown screenshot (stretched to `resolution`,
   default 1288x728, a size vLLM's MiniMax processor keeps as sent). Run it with
   `scripts/rollout.py --model-id MiniMaxAI/MiniMax-M3.1-Flash --server-url
-  http://<vllm>:8000 --config-path scripts/configs/minimax_m3/default/lite.cuagym.yaml`.
+  http://<vllm>:8000 --config-path scripts/configs/minimax_m3/default/lite.cuagym.yaml`
+  (`lite.osworld.yaml` for OSWorld: same 30 steps, plus the `response` finish
+  tool).
 
 - `qwen2_5_vl`
   IDs: `Qwen/Qwen2.5-VL-{3B,7B}-Instruct`.

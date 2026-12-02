@@ -951,6 +951,8 @@ _EXPECTED_RESPONSE_CONFIGS = {
     "scripts/configs/qwen3_8/default/lite.osworld.bash.yaml",
     "scripts/configs/qwen3_5/default/lite.osworld.yaml",
     "scripts/configs/qwen3_8/default/lite.osworld.yaml",
+    # MiniMax-M3.1-Flash reuses Qwen3.8's desktop surface and finish tools.
+    "scripts/configs/minimax_m3/default/lite.osworld.yaml",
     "scripts/configs/qwen3_5/default/online_mind2web.yaml",
     "scripts/configs/qwen3_8/default/online_mind2web.yaml",
     "scripts/configs/qwen3_5/default/webgym.yaml",
@@ -992,6 +994,8 @@ _EXPECTED_RESPONSE_CONFIGS = {
      | _MOBILE_USE_RECIPE_CONFIGS)
 
 _EXPECTED_TERMINATE_CONFIGS = {
+    "scripts/configs/minimax_m3/default/lite.cuagym.yaml",
+    "scripts/configs/minimax_m3/default/lite.osworld.yaml",
     "scripts/configs/evocua/default/browsergym.miniwob/default.yaml",
     "scripts/configs/evocua/default/waa.yaml",
     "scripts/configs/ui_tars_15_v1/default/waa.yaml",
