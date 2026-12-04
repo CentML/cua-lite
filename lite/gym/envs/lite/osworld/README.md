@@ -165,6 +165,33 @@ drops the 41 excluded tasks (see [Task Statistics](#task-statistics))
 → 328 scored. **Extra tool:** active `report_infeasible(reason)` is an env-local terminal tool evaluated
 directly by the OSWorld infeasible checker; it is not rewritten to canonical `terminate`.
 
+### 275-task subset (`data/eval_275.prompt_data.parquet`)
+
+A committed `--prompt-data` split of 275 eval tasks whose score does not depend on the open
+internet or on the desktop's CPU architecture. It is the task set the MLPerf Endpoints
+`cua_lite_osworld` eval runs through its CUA-Lite service (`cua_lite_osworld_275`), on
+x86_64 and aarch64 desktops. Built from the 328 scored tasks:
+
+- **−49 live-website tasks**: `config` or `evaluator` contains a URL matching
+  `https?://(?!huggingface\.co|localhost|127\.0\.0\.1)` (chrome 31, multi_apps 17, vlc 1).
+  Their setup or check reaches the open web, so the result drifts with the site and with the
+  node's outbound access.
+- **−4 tasks that split by architecture**: MiniMax-M3.1-Flash, 4 passes each on x86_64 and
+  arm64 desktops, same server recipe: `osworld_chrome_93eabf48` (x86 0/4, arm64 4/4),
+  `osworld_libreoffice_impress_7dbc52a6` (0/4 vs 3/4), `osworld_vlc_8ba5ae7a` (1/4 vs 4/4),
+  `osworld_vlc_9195653c` (1/4 vs 4/4). Only the first is clearly beyond chance; all four are
+  dropped. The other tasks split no more often than chance does.
+
+Per domain: multi_apps 73, libreoffice_calc 46, libreoffice_impress 46, libreoffice_writer 22,
+os 19, vs_code 18, gimp 16, thunderbird 14, vlc 12, chrome 9.
+
+```bash
+uv run python scripts/rollout.py --model-id MiniMaxAI/MiniMax-M3.1-Flash \
+  --backend openai --server-url http://<server>:8000 --env-id lite.osworld \
+  --config-path scripts/configs/minimax_m3/default/lite.osworld.yaml \
+  --prompt-data lite/gym/envs/lite/osworld/data/eval_275.prompt_data.parquet --concurrency 32
+```
+
 <details>
 <summary>Architecture & background</summary>
 
@@ -199,6 +226,7 @@ lite/gym/envs/lite/osworld/
 └── data/
     ├── catalog.lock.json            # generated catalog row/hash/count lock
     ├── eval.jsonl                   # 369 eval tasks
+    ├── eval_275.prompt_data.parquet # 275-task subset (see Evaluation)
     ├── train.synth.jsonl            # 1722 synthetic training tasks
     └── train.perturb.jsonl          # 707 perturbation training tasks
 ```

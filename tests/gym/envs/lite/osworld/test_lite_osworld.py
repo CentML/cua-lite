@@ -3994,3 +3994,47 @@ class TestLibreOfficeConfigFlush:
         assert not _mentions_libreoffice_config_file(
             {"type": "vm_file", "path": "/home/user/sheet.xlsx"}
         )
+
+
+class TestEval275Subset:
+    """``data/eval_275.prompt_data.parquet``: the scored eval tasks minus the
+    live-website ones and the 4 that split by desktop architecture (README)."""
+
+    _PATH = _DATA_DIR / "eval_275.prompt_data.parquet"
+    _LIVE = re.compile(r"https?://(?!huggingface\.co|localhost|127\.0\.0\.1)[^\s\"']+", re.I)
+    _ARCH_SPLIT = {
+        "osworld_chrome_93eabf48",
+        "osworld_libreoffice_impress_7dbc52a6",
+        "osworld_vlc_8ba5ae7a",
+        "osworld_vlc_9195653c",
+    }
+
+    def _ids(self) -> list[str]:
+        pq = pytest.importorskip("pyarrow.parquet", reason="pyarrow is in the data extra")
+        rows = pq.read_table(self._PATH).column("metadata").to_pylist()
+        assert all(r["split"] == "eval" for r in rows)
+        assert all(r["env_key"].startswith("lite.osworld@") for r in rows)
+        return [r["env_key"].split("@", 1)[1] for r in rows]
+
+    def test_prompt_data_rows(self):
+        ids = self._ids()
+        assert len(ids) == len(set(ids)) == 275
+        assert ids == sorted(ids)
+
+    @_requires_catalogs
+    def test_subset_is_scored_offline_minus_arch_split(self):
+        """Rebuild the subset from eval.jsonl: scored, no live URL in config or
+        evaluator, minus the 4 architecture-split tasks."""
+        with open(_DATA_DIR / "eval.jsonl") as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        offline = {
+            r["task_id"]
+            for r in rows
+            if not r["metadata"]["others"].get("exclude_reason")
+            and not self._LIVE.search(
+                json.dumps(r["metadata"]["config"]) + json.dumps(r["metadata"]["evaluator"])
+            )
+        }
+        assert len(offline) == 279
+        assert self._ARCH_SPLIT <= offline
+        assert set(self._ids()) == offline - self._ARCH_SPLIT
