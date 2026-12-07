@@ -165,6 +165,35 @@ drops the 41 excluded tasks (see [Task Statistics](#task-statistics))
 → 328 scored. **Extra tool:** active `report_infeasible(reason)` is an env-local terminal tool evaluated
 directly by the OSWorld infeasible checker; it is not rewritten to canonical `terminate`.
 
+### 216-task subset (`data/eval_216.prompt_data.parquet`), 100 steps
+
+A committed `--prompt-data` split of 216 eval tasks. It is the task list of the MLPerf Endpoints
+`cua_lite_osworld` eval (`cua_lite_osworld_216`), run through its CUA-Lite service at **100 steps**
+(`--env-kwargs '{"max_steps": 100}'`; the recipe config says 30) on x86_64 and aarch64 desktops.
+Built from the 328 scored tasks:
+
+- **−49 live-website tasks**: `config` or `evaluator` contains a URL matching
+  `https?://(?!huggingface\.co|localhost|127\.0\.0\.1)` (chrome 31, multi_apps 17, vlc 1).
+  Their setup or check reaches the open web, so the result drifts with the site and with the
+  node's outbound access.
+- **−4 tasks whose results split between x86_64 and arm64 desktops** (MiniMax-M3.1-Flash,
+  4 passes on each, same server): `osworld_chrome_93eabf48`,
+  `osworld_libreoffice_impress_7dbc52a6`, `osworld_vlc_8ba5ae7a`, `osworld_vlc_9195653c`.
+- **−59 tasks that hit the 100-step limit** in at least 15 of 30 x86_64 passes over the
+  remaining 275 (MiniMax-M3.1-Flash, 10 passes each with NVFP4, FP8 and BF16 KV caches,
+  32 desktops). Every kept task hit the limit in 14 or fewer of the 30 passes.
+  `osworld_os_5812b315` (needs `sudo`) is among the dropped.
+
+Per domain: libreoffice_impress 44, multi_apps 43, libreoffice_calc 36, libreoffice_writer 18,
+vs_code 17, gimp 14, os 13, thunderbird 13, vlc 10, chrome 8.
+
+```bash
+uv run python scripts/rollout.py --model-id MiniMaxAI/MiniMax-M3.1-Flash \
+  --backend openai --server-url http://<server>:8000 --env-id lite.osworld \
+  --config-path scripts/configs/minimax_m3/default/lite.osworld.yaml --env-kwargs '{"max_steps": 100}' \
+  --prompt-data lite/gym/envs/lite/osworld/data/eval_216.prompt_data.parquet --concurrency 32
+```
+
 <details>
 <summary>Architecture & background</summary>
 
@@ -199,6 +228,7 @@ lite/gym/envs/lite/osworld/
 └── data/
     ├── catalog.lock.json            # generated catalog row/hash/count lock
     ├── eval.jsonl                   # 369 eval tasks
+    ├── eval_216.prompt_data.parquet # 216-task subset, 100 steps (see Evaluation)
     ├── train.synth.jsonl            # 1722 synthetic training tasks
     └── train.perturb.jsonl          # 707 perturbation training tasks
 ```

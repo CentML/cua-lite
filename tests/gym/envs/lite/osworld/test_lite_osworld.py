@@ -3994,3 +3994,111 @@ class TestLibreOfficeConfigFlush:
         assert not _mentions_libreoffice_config_file(
             {"type": "vm_file", "path": "/home/user/sheet.xlsx"}
         )
+
+
+class TestEval216Subset:
+    """``data/eval_216.prompt_data.parquet``: the scored eval tasks minus the
+    live-website ones, the 4 that split by desktop architecture and the 59 that hit
+    the 100-step limit in at least 15 of 30 MiniMax-M3.1-Flash passes (README)."""
+
+    _PATH = _DATA_DIR / "eval_216.prompt_data.parquet"
+    _LIVE = re.compile(r"https?://(?!huggingface\.co|localhost|127\.0\.0\.1)[^\s\"']+", re.I)
+    _ARCH_SPLIT = {
+        "osworld_chrome_93eabf48",
+        "osworld_libreoffice_impress_7dbc52a6",
+        "osworld_vlc_8ba5ae7a",
+        "osworld_vlc_9195653c",
+    }
+    _CAPPED = {
+        "osworld_chrome_12086550",
+        "osworld_gimp_2a729ded",
+        "osworld_gimp_f4aec372",
+        "osworld_libreoffice_calc_0326d92d",
+        "osworld_libreoffice_calc_1de60575",
+        "osworld_libreoffice_calc_21df9241",
+        "osworld_libreoffice_calc_30e3e107",
+        "osworld_libreoffice_calc_347ef137",
+        "osworld_libreoffice_calc_37608790",
+        "osworld_libreoffice_calc_535364ea",
+        "osworld_libreoffice_calc_a01fbce3",
+        "osworld_libreoffice_calc_abed40dc",
+        "osworld_libreoffice_calc_d681960f",
+        "osworld_libreoffice_impress_550ce7e7",
+        "osworld_libreoffice_impress_ac9bb6cb",
+        "osworld_libreoffice_writer_6a33f9b9",
+        "osworld_libreoffice_writer_6ada715d",
+        "osworld_libreoffice_writer_936321ce",
+        "osworld_libreoffice_writer_adf5e2c3",
+        "osworld_multi_apps_00fa164e",
+        "osworld_multi_apps_09a37c51",
+        "osworld_multi_apps_185f29bd",
+        "osworld_multi_apps_1f18aa87",
+        "osworld_multi_apps_236833a3",
+        "osworld_multi_apps_2fe4b718",
+        "osworld_multi_apps_337d318b",
+        "osworld_multi_apps_415ef462",
+        "osworld_multi_apps_42f4d1c7",
+        "osworld_multi_apps_5df7b33a",
+        "osworld_multi_apps_69acbb55",
+        "osworld_multi_apps_778efd0a",
+        "osworld_multi_apps_7e287123",
+        "osworld_multi_apps_7ff48d5b",
+        "osworld_multi_apps_869de13e",
+        "osworld_multi_apps_881deb30",
+        "osworld_multi_apps_8e116af7",
+        "osworld_multi_apps_9219480b",
+        "osworld_multi_apps_aad10cd7",
+        "osworld_multi_apps_b5062e3e",
+        "osworld_multi_apps_c2751594",
+        "osworld_multi_apps_c7c1e4c3",
+        "osworld_multi_apps_d1acdb87",
+        "osworld_multi_apps_d9b7c649",
+        "osworld_multi_apps_da52d699",
+        "osworld_multi_apps_deec51c9",
+        "osworld_multi_apps_e1fc0df3",
+        "osworld_multi_apps_e8172110",
+        "osworld_multi_apps_eb303e01",
+        "osworld_multi_apps_f8369178",
+        "osworld_os_13584542",
+        "osworld_os_5812b315",
+        "osworld_os_94d95f96",
+        "osworld_os_b6781586",
+        "osworld_os_bedcedc4",
+        "osworld_os_e0df059f",
+        "osworld_thunderbird_08c73485",
+        "osworld_vlc_8f080098",
+        "osworld_vlc_aa4b5023",
+        "osworld_vs_code_ea98c5d7",
+    }
+
+    def _ids(self) -> list[str]:
+        pq = pytest.importorskip("pyarrow.parquet", reason="pyarrow is in the data extra")
+        rows = pq.read_table(self._PATH).column("metadata").to_pylist()
+        assert all(r["split"] == "eval" for r in rows)
+        assert all(r["env_key"].startswith("lite.osworld@") for r in rows)
+        return [r["env_key"].split("@", 1)[1] for r in rows]
+
+    def test_prompt_data_rows(self):
+        ids = self._ids()
+        assert len(ids) == len(set(ids)) == 216
+        assert ids == sorted(ids)
+
+    @_requires_catalogs
+    def test_subset_is_scored_offline_minus_arch_split_minus_capped(self):
+        """Rebuild the subset from eval.jsonl: scored, no live URL in config or
+        evaluator, minus the 4 architecture-split and the 59 capped tasks."""
+        with open(_DATA_DIR / "eval.jsonl") as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        offline = {
+            r["task_id"]
+            for r in rows
+            if not r["metadata"]["others"].get("exclude_reason")
+            and not self._LIVE.search(
+                json.dumps(r["metadata"]["config"]) + json.dumps(r["metadata"]["evaluator"])
+            )
+        }
+        assert len(offline) == 279
+        assert self._ARCH_SPLIT <= offline
+        assert len(self._CAPPED) == 59
+        assert self._CAPPED <= offline - self._ARCH_SPLIT
+        assert set(self._ids()) == offline - self._ARCH_SPLIT - self._CAPPED
