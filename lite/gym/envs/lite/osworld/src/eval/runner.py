@@ -23,9 +23,10 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-import urllib.request
+import urllib.request  # noqa: F401 - tests patch runner.urllib.request.urlopen
 
 from lite.gym.errors import EnvBlocked
+from lite.gym.envs.lite.osworld.src.utils.download import open_url
 from lite.gym.envs.lite.osworld.src.utils.dispatch import (
     dispatch_action,
     CHROME_DATA_DIR as _CHROME_DATA_DIR,
@@ -2300,7 +2301,7 @@ def _download_url(url: str, cache_dir: str, dest: str = "") -> str | None:
             break
         tmp = local + ".tmp"
         try:
-            with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_S) as response:
+            with open_url(url, _DOWNLOAD_TIMEOUT_S) as response:
                 with open(tmp, "wb") as f:
                     shutil.copyfileobj(response, f)
             if os.path.getsize(tmp) > 0:

@@ -22,9 +22,34 @@ from pathlib import Path
 
 from lite.core.tools.action_space.keys import normalize_keys
 from lite.gym.envs.lite.osworld.src.utils.assets import asset_root
+from lite.gym.envs.lite.osworld.src.utils.download import fetch_cached, hf_token, is_hf_url
 from lite.gym.utils.backend.model_inputs import project_model_keys
 
 logger = logging.getLogger(__name__)
+
+#: Largest task file preloaded through the exec channel (its frames are base64 JSON
+#: lines of at most 64 MiB); a larger one is left to the desktop's own wget.
+_PRELOAD_MAX_BYTES = 40 * 1024 * 1024
+
+
+async def _preload_hf_file(computer, url: str, cache_path: str) -> None:
+    """With ``HF_TOKEN`` set, fetch a Hugging Face task file on the host and place it at
+    ``cache_path`` in the desktop, where the ``download`` setup's wget finds it.
+
+    The token stays on the host; the desktop's anonymous wget would hit Hugging Face's
+    lower rate limit (HTTP 429) when many desktops start at once. Any failure leaves
+    the download to that wget, as before.
+    """
+    if not (is_hf_url(url) and hf_token()):
+        return
+    try:
+        data = await asyncio.to_thread(fetch_cached, url, 60.0)
+        if not data or len(data) > _PRELOAD_MAX_BYTES:
+            return
+        await computer.interface.run_command("mkdir -p /tmp/osworld_cache")
+        await computer.interface.write_bytes(cache_path, data)
+    except Exception as e:  # noqa: BLE001 - the desktop's wget still runs
+        logger.warning("Host-side download of %s failed, leaving it to the desktop: %s", url, e)
 
 _SERVER = "http://localhost:5000"
 CHROME_DATA_DIR = "/home/user/chrome-data"
@@ -665,6 +690,7 @@ async def dispatch_action(
                     path = f"/home/user/{path}"
                 cache_name = hashlib.md5(url.encode()).hexdigest()[:12] + "_" + os.path.basename(url).split("?")[0]
                 cache_path = f"/tmp/osworld_cache/{cache_name}"
+                await _preload_hf_file(computer, url, cache_path)
                 # Retry loop: up to 5 attempts with exponential backoff (3s, 6s, 12s,
                 # 24s). HuggingFace CDN occasionally drops connections or returns
                 # transient errors; silent wget failure left files missing, causing
