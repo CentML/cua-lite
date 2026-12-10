@@ -47,6 +47,7 @@ import base64
 import contextlib
 import json
 import logging
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -77,6 +78,27 @@ DEFAULT_RUN_COMMAND_TIMEOUT = 300.0
 #: Budget for the post-spawn identity ping. Independent of the per-call timeout: a
 #: server that cannot answer a ping on a freshly opened pipe is broken, not slow.
 _IDENTITY_PING_TIMEOUT = 20.0
+#: Ceiling on the ``docker run -d`` call itself, in seconds; readiness has its own
+#: budget (``ready_timeout``). ``LITE_DOCKER_RUN_TIMEOUT_S`` raises it where a
+#: ``docker`` on PATH is a wrapper that starts a whole desktop before it returns.
+DEFAULT_DOCKER_RUN_TIMEOUT = 60.0
+#: After a timed-out ``docker run`` gets SIGTERM, how long it may take to stop
+#: what it started before it is killed.
+_DOCKER_RUN_TERM_GRACE = 15.0
+
+
+def docker_run_timeout() -> float:
+    """``LITE_DOCKER_RUN_TIMEOUT_S`` when set to a positive number, else the default."""
+    raw = os.environ.get("LITE_DOCKER_RUN_TIMEOUT_S", "").strip()
+    if not raw:
+        return DEFAULT_DOCKER_RUN_TIMEOUT
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"LITE_DOCKER_RUN_TIMEOUT_S={raw!r} is not a number") from None
+    if value <= 0:
+        raise ValueError(f"LITE_DOCKER_RUN_TIMEOUT_S={raw!r} must be positive")
+    return value
 
 # Single-line base64 payloads — read_bytes / write_bytes (file content) and
 # any future big-blob op — would trip asyncio StreamReader's default 64 KiB
@@ -617,13 +639,15 @@ class DockerProvisioner:
                  image: str | None = None,
                  vnc_port: int | None = None,
                  ready_marker: str | None = "/tmp/gnome-ready",
-                 ready_timeout: float = 120.0):
+                 ready_timeout: float = 120.0,
+                 run_timeout: float | None = None):
         self.name = name
         self._cfg = computer_cfg
         self._image = image or computer_cfg.get("image")
         self._vnc_port = vnc_port
         self._ready_marker = ready_marker
         self._ready_timeout = ready_timeout
+        self._run_timeout = docker_run_timeout() if run_timeout is None else run_timeout
 
     async def run(self) -> None:
         cmd = ["docker", "run", "-d", "--name", self.name]
@@ -650,7 +674,25 @@ class DockerProvisioner:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE)
-        _out, err = await asyncio.wait_for(proc.communicate(), timeout=60)
+        try:
+            _out, err = await asyncio.wait_for(
+                proc.communicate(), timeout=self._run_timeout)
+        except TimeoutError:
+            # Stop the ``docker run`` before giving up on it, not just stop waiting.
+            # A ``docker`` that is a wrapper may still be starting the container: left
+            # running, it finishes after the caller's ``docker rm -f`` found nothing to
+            # remove, and that container is never removed. SIGTERM lets it stop what it
+            # started; SIGKILL after a grace period.
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=_DOCKER_RUN_TERM_GRACE)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+            raise
         if proc.returncode != 0:
             raise RuntimeError(
                 f"docker run {self.name} failed (rc={proc.returncode}): "
@@ -713,7 +755,8 @@ async def attach(name: str, *, call_timeout: float = DEFAULT_CALL_TIMEOUT,
 
 
 __all__ = [
-    "AgentShellSession", "DEFAULT_CALL_TIMEOUT", "DEFAULT_RUN_COMMAND_TIMEOUT",
-    "DockerProvisioner", "ExecStdioError", "ExecStdioInterface", "ExecStdioSession",
-    "_ContainerHandle", "attach",
+    "AgentShellSession", "DEFAULT_CALL_TIMEOUT", "DEFAULT_DOCKER_RUN_TIMEOUT",
+    "DEFAULT_RUN_COMMAND_TIMEOUT", "DockerProvisioner", "ExecStdioError",
+    "ExecStdioInterface", "ExecStdioSession", "_ContainerHandle", "attach",
+    "docker_run_timeout",
 ]
