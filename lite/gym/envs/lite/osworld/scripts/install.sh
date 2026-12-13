@@ -81,6 +81,19 @@ install_python_deps() {
         "requests>=2.28" \
         "huggingface_hub>=0.24" \
         "pyyaml>=6.0"
+    # The osworld package pulls the full opencv-python next to easyocr's
+    # opencv-python-headless. Both write the same cv2/ tree, so whichever was
+    # installed last wins, and the full build needs libGL.so.1, which many Slurm
+    # compute nodes lack: every evaluator that imports easyocr then fails. Keep
+    # only the headless build, same version: the same cv2 API minus the GUI
+    # windows, which nothing here opens. Uninstall both first, because removing
+    # one deletes files the other shares.
+    if uv pip show opencv-python >/dev/null 2>&1; then
+        local cv_version
+        cv_version=$(uv pip show opencv-python-headless 2>/dev/null | awk '/^Version:/ {print $2}')
+        uv pip uninstall -q opencv-python opencv-python-headless
+        uv pip install -q "opencv-python-headless${cv_version:+==$cv_version}"
+    fi
 }
 
 pull_assets() {
