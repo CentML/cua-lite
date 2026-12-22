@@ -1,6 +1,6 @@
 [build-system]
 # Recursive package-data globs need setuptools >=64.
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=84.1.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 # Ship lite packages plus checked-in configs/registration metadata. Generated
