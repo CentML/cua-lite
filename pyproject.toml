@@ -54,7 +54,7 @@ data = [
     "jsonschema>=4.23",
     "numpy>=1.26",
     "pillow>=10.0",
-    "pyarrow>=18.0",
+    "pyarrow>=26.0.1",
 ]
 
 dev = [
